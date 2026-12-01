@@ -42,6 +42,7 @@ using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using WMS_API.Features.Utilities;
+using WMS_API.Features.SegundoPlano;
 using System.Text.RegularExpressions;
 
 namespace WMS_API.Features.Repositories
@@ -52,9 +53,11 @@ namespace WMS_API.Features.Repositories
         private readonly string _connectionString;
         private readonly string _connectionStringPiso;
         private readonly string _ImpresoraDevolucion;
-  
-        public WMSRepository(IConfiguration configuracion)
+        private readonly IColaArmadoDeclaracion _colaArmadoDeclaracion;
+
+        public WMSRepository(IConfiguration configuracion, IColaArmadoDeclaracion colaArmadoDeclaracion)
         {
+            _colaArmadoDeclaracion = colaArmadoDeclaracion;
             _connectionString = configuracion.GetConnectionString("IMFinanzas");
             _connectionStringPiso = configuracion.GetConnectionString("IMAplicativos");
             _ImpresoraDevolucion = "192.168.10.128";
@@ -141,6 +144,7 @@ namespace WMS_API.Features.Repositories
         }
         public async Task<string> GetImprimirEtiquetaMovimiento(string diario, string IMBoxCode, string PRINT)
         {
+            
             var data = await GetDatosEtiquetaMovimiento(diario, IMBoxCode);
 
             //creacion de encabezado de la etiqueta
@@ -3220,7 +3224,8 @@ namespace WMS_API.Features.Repositories
                 new SqlParameter("@color", filtro.Color),
                 new SqlParameter("@ubicacion", filtro.Ubicacion),
                 new SqlParameter("@page", filtro.page),
-                new SqlParameter("@size", filtro.size)
+                new SqlParameter("@size", filtro.size),
+                new SqlParameter("@caja", filtro.Caja ?? "")
             };
             List<SP_GetAllBoxesReceived> result;
             if (filtro.Tipo == "DENIM")
@@ -3268,7 +3273,11 @@ namespace WMS_API.Features.Repositories
 
         public async Task<string> postEnviarRecepcionUbicacionCajas(List<Ubicaciones> data)
         {
-            await getAllBoxesReceived("DENIM");
+            // Ya no se reconstruye toda la cache (SP_GetAllBoxesReceived, ~8 min): cada caja DENIM
+            // entra a IMAllBoxesReceive al escanearla (SP_GetBoxesReceived -> SP_RefreshBoxReceived).
+            // OJO: en produccion publicar esto SOLO despues de aplicar los scripts 01-04 de
+            // C:\Claude\WMS_CajasTiempoReal, si no el correo saldria sin las cajas recien escaneadas.
+            //await getAllBoxesReceived("DENIM");
             List<SP_GetAllBoxesReceived> list = new List<SP_GetAllBoxesReceived>();
             List<IM_ObtenerTrasladoRecepcion> traslados = new List<IM_ObtenerTrasladoRecepcion>();
 
@@ -3478,6 +3487,39 @@ namespace WMS_API.Features.Repositories
 
             return result;
         }
+
+        // Tarjetas de Recepción Ubicación Cajas para los 3 tipos, con los mismos filtros que la lista.
+        // DENIM y MB devuelven además una fila de total (Talla = NULL) porque una caja DENIM puede
+        // traer varias tallas; en TP cada fila es una caja, así que el total es la suma.
+        public async Task<RecepcionUbicacionResumen> getResumenRecepcionUbicacion(Filtros filtro)
+        {
+            var parametros = new List<SqlParameter> {
+                new SqlParameter("@Lote", filtro.Lote ?? ""),
+                new SqlParameter("@Orden", filtro.Orden ?? ""),
+                new SqlParameter("@articulo", filtro.Articulo ?? ""),
+                new SqlParameter("@talla", filtro.Talla ?? ""),
+                new SqlParameter("@color", filtro.Color ?? ""),
+                new SqlParameter("@ubicacion", filtro.Ubicacion ?? ""),
+                new SqlParameter("@caja", filtro.Caja ?? "")
+            };
+
+            List<IM_WMS_TP_DetalleCajasResumen> filas;
+            if (filtro.Tipo == "TP")
+                filas = await new ExecuteProcedure(_connectionString).ExecuteStoredProcedureList<IM_WMS_TP_DetalleCajasResumen>("[IM_WMS_TP_DetalleCajasResumen]", parametros);
+            else if (filtro.Tipo == "MB")
+                filas = await new ExecuteProcedure(_connectionString).ExecuteStoredProcedureList<IM_WMS_TP_DetalleCajasResumen>("[IM_WMS_MB_DetalleCajasResumen]", parametros);
+            else
+                filas = await new ExecuteProcedure(_connectionStringPiso).ExecuteStoredProcedureList<IM_WMS_TP_DetalleCajasResumen>("[SP_GetAllBoxesReceived_Resumen]", parametros);
+
+            var total = filas.FirstOrDefault(f => f.Talla == null);
+            var tallas = filas.Where(f => f.Talla != null).OrderByDescending(f => f.Unidades).ToList();
+            return new RecepcionUbicacionResumen
+            {
+                Cajas = total?.Cajas ?? tallas.Sum(t => t.Cajas),
+                Unidades = total?.Unidades ?? tallas.Sum(t => t.Unidades),
+                Tallas = tallas
+            };
+        }
         public async Task<List<IM_WMS_Correos_DespachoPTDTO>> getCorreosRecepcionUbicacionCajas()
         {
             ExecuteProcedure executeProcedure = new ExecuteProcedure(_connectionString);
@@ -3507,15 +3549,35 @@ namespace WMS_API.Features.Repositories
 
         public async Task<SP_GetBoxesReceived> getBoxesReserved(string opBoxNum, string ubicacion)
         {
+            // Con la cola habilitada el SP solo guarda la caja (@armar = 0) y el armado contra AX
+            // lo hace ArmadoDeclaracionService en segundo plano. Deshabilitada: la llamada queda
+            // identica a la anterior (sin @armar), asi el flag funciona con cualquier version del SP.
+            bool armarEnSegundoPlano = _colaArmadoDeclaracion.Habilitado;
+
             ExecuteProcedure executeProcedure = new ExecuteProcedure(_connectionStringPiso);
             var parametros = new List<SqlParameter>
             {
                 new SqlParameter("@opBoxNum", opBoxNum),
                 new SqlParameter("@ubicacion", ubicacion)
             };
+            if (armarEnSegundoPlano)
+                parametros.Add(new SqlParameter("@armar", SqlDbType.Bit) { Value = false });
             SP_GetBoxesReceived response;
 
             response = await executeProcedure.ExecuteStoredProcedure<SP_GetBoxesReceived>("[SP_GetBoxesReserved]", parametros);
+
+            if (armarEnSegundoPlano && response?.OK == "OK" && !string.IsNullOrEmpty(opBoxNum))
+            {
+                try
+                {
+                    _colaArmadoDeclaracion.Encolar(opBoxNum);
+                }
+                catch
+                {
+                    // La caja ya quedo guardada: si no se pudo encolar, la arma el barrido.
+                    // El escaneo responde OK igual.
+                }
+            }
 
             return response;
         }
@@ -3570,6 +3632,17 @@ namespace WMS_API.Features.Repositories
             List<IMDeclaracionEnvio> response = await executeProcedure.ExecuteStoredProcedureList<IMDeclaracionEnvio>("[IMDeclaracionEnvio]", parametros);
 
             return response;
+        }
+
+        public async Task<List<IMDeclaracionEnvioUbicacion>> GetDeclaracionEnvioUbicaciones(string pais, string fecha)
+        {
+            ExecuteProcedure executeProcedure = new ExecuteProcedure(_connectionStringPiso);
+            var parametros = new List<SqlParameter>
+            {
+                new SqlParameter("@pais", pais),
+                new SqlParameter("@fecha", fecha)
+            };
+            return await executeProcedure.ExecuteStoredProcedureList<IMDeclaracionEnvioUbicacion>("[IMDeclaracionEnvioUbicaciones]", parametros);
         }
 
         //control cajas etiquetado

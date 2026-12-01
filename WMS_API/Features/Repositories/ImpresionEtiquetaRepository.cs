@@ -178,6 +178,15 @@ namespace WMS_API.Features.Repositories
 
                 var items2 = await GetItemsAsyncById2Async(receiveEmpresa, pedido, listaEmpaque);
 
+                // El armado de abajo abre una etiqueta nueva cada vez que cambia la caja, así que las
+                // filas de una misma caja deben venir juntas. El SP ordena por referencia (NAMEALIAS) y
+                // eso intercalaba cajas: salía una etiqueta por cada referencia. OrderBy es estable,
+                // por lo que se conserva el orden de tallas que trae el SP.
+                items2 = items2.OrderBy(x => x.NumeroCaja)
+                               .ThenBy(x => x.ItemId)
+                               .ThenBy(x => x.Color)
+                               .ToList();
+
                 // Igual que MB: se incrementa el contador de cada caja antes de imprimir
                 // y el número sale en la etiqueta junto a "DESTINO:"
                 var reimpresiones = await RegistrarReimpresionCajas(receiveEmpresa, items2, ipPrinter, usuario);

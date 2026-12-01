@@ -11,6 +11,8 @@ namespace Core.DTOs.DeclaracionEnvio
         public string Departamento { get; set; }
         public string Ciudad { get; set; }
         public string NombreCliente { get; set; }
+        public string Direccion { get; set; }   // dirección de entrega (tienda), calle en AX
+        public string PedidoVenta { get; set; }
         public string Albaran { get; set; }
         public string Factura { get; set; }
         public string ListaEmpaque { get; set; }

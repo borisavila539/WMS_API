@@ -711,6 +711,13 @@ namespace WMS_API.Controllers
             return resp;
         }
 
+        // Tarjetas de Recepción Ubicación Cajas (DENIM, TP o MB según filtro.Tipo)
+        [HttpPost("RecepcionUbicacionCajasResumen")]
+        public async Task<RecepcionUbicacionResumen> getResumenRecepcionUbicacion(Filtros filtro)
+        {
+            return await _WMS.getResumenRecepcionUbicacion(filtro);
+        }
+
         [HttpPost("ResumenCajasUnidadesTP")]
         public async Task<IEnumerable<IM_WMS_TP_DetalleCajasResumen>> getResumenCajasUnidadesTP(Filtros filtro)
         {
@@ -745,27 +752,40 @@ namespace WMS_API.Controllers
             return resp;
         }
 
+        // Ubicaciones con cajas para un país y fecha (desplegable del reporte)
+        [HttpGet("DeclaracionEnvioUbicaciones")]
+        public async Task<IEnumerable<IMDeclaracionEnvioUbicacion>> GetDeclaracionEnvioUbicaciones([FromQuery] string pais, [FromQuery] string fecha)
+        {
+            return await _WMS.GetDeclaracionEnvioUbicaciones(pais, fecha);
+        }
+
+        // Reporte Declaración de Envío en Excel (editable) con firmas.
+        // Por query string porque las ubicaciones traen espacios, puntos y otros caracteres.
+        [HttpGet("DeclaracionEnvioReporte")]
+        public async Task<IActionResult> GetDeclaracionEnvioReporte([FromQuery] string pais, [FromQuery] string ubicacion, [FromQuery] string fecha)
+        {
+            return await DeclaracionEnvioExcelResult(pais, ubicacion, fecha);
+        }
+
+        // Ruta anterior (se mantiene por compatibilidad)
         [HttpGet("DeclaracionEnvio/{pais}/{ubicacion}/{fecha}")]
         public async Task<IActionResult> GetDeclaracionEnvioDownload(string pais, string ubicacion, string fecha)
         {
+            return await DeclaracionEnvioExcelResult(pais, ubicacion, fecha);
+        }
+
+        private async Task<IActionResult> DeclaracionEnvioExcelResult(string pais, string ubicacion, string fecha)
+        {
+            if (string.IsNullOrWhiteSpace(pais) || string.IsNullOrWhiteSpace(ubicacion) || string.IsNullOrWhiteSpace(fecha))
+                return BadRequest("Debe indicar país, ubicación y fecha.");
+
             var data = await _WMS.GetDeclaracionEnvio(pais, ubicacion, fecha);
-            ExcelPackage.LicenseContext = LicenseContext.NonCommercial;
-            var package = new ExcelPackage();
-            var worksheet = package.Workbook.Worksheets.Add("Hoja1");
-            int fila = 5;
-            //agregar Encabezados
-            worksheet.Cells[4, 1].Value = "Departamento";
+            if (data.Count == 0)
+                return NotFound("No hay cajas para ese país, ubicación y fecha.");
 
-            data.ForEach(element =>
-            {
-                worksheet.Cells[fila, 1].Value = element.Departamento;
-                fila++;
-            });
-
-            var excelBytes = package.GetAsByteArray();
-
-            return File(excelBytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Declaracion Envio.xlsx");
-
+            var excelBytes = DeclaracionEnvioExcel.Generar(data, pais, ubicacion, fecha);
+            return File(excelBytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                        DeclaracionEnvioExcel.NombreArchivo(pais, ubicacion, fecha));
         }
 
 

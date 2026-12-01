@@ -5,7 +5,9 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.OpenApi.Models;
+using System;
 using WMS_API.Features.Repositories;
+using WMS_API.Features.SegundoPlano;
 
 namespace WMS_API
 {
@@ -50,6 +52,16 @@ namespace WMS_API
             services.AddTransient<IIM_WMS_RecepcionFacturasCDRepository, IM_WMS_RecepcionFacturasCDRepository>();
             services.AddTransient<IIM_WMS_AuditoriaInternaRepository, IM_WMS_AuditoriaInternaRepository>();
             services.AddTransient<IIM_WMS_EtiquetaUnidadRepository, IM_WMS_EtiquetaUnidadRepository>();
+
+            // Declaracion de Envio: el escaneo solo guarda la caja y el armado contra AX corre en segundo plano.
+            services.Configure<OpcionesArmadoDeclaracion>(Configuration.GetSection(OpcionesArmadoDeclaracion.Seccion));
+            services.AddSingleton<IColaArmadoDeclaracion, ColaArmadoDeclaracion>();
+            services.AddTransient<IArmadoDeclaracionRepository, ArmadoDeclaracionRepository>();
+            services.AddHostedService<ArmadoDeclaracionService>();
+            // Tiempo para vaciar la cola al reciclar: algo menos que shutdownTimeLimit de ANCM (10 s)
+            // para que el aviso de cajas pendientes alcance a registrarse antes de que IIS mate el proceso.
+            services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(8));
+
             services.AddSwaggerGen(c =>
             {
                 c.SwaggerDoc("v1", new OpenApiInfo { Title = "WMS_API", Version = "v1" });

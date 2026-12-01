@@ -121,6 +121,7 @@ namespace Core.Interfaces
         public Task<List<SP_GetAllBoxesReceived>> getAllBoxesReceived(string TIPO);
         public Task<string> postEnviarRecepcionUbicacionCajas(List<Ubicaciones> data);
         public Task<List<IM_WMS_TP_DetalleCajasResumen>> getResumenCajasUnidadesTP(Filtros filtro);
+        public Task<RecepcionUbicacionResumen> getResumenRecepcionUbicacion(Filtros filtro);
 
         //Declaracion de envio
 
@@ -128,6 +129,7 @@ namespace Core.Interfaces
         public Task<List<SP_GetAllBoxesReserved_V2>> GetAllBoxesReserved_V2(FiltroDeclaracionEnvio data);
         public Task<List<SP_GetAllBoxesReserved_V2>> GetAllBoxesReserved();
         public Task<List<IMDeclaracionEnvio>> GetDeclaracionEnvio(string pais, string ubicacion, string fecha);
+        public Task<List<IMDeclaracionEnvioUbicacion>> GetDeclaracionEnvioUbicaciones(string pais, string fecha);
 
         //Control cajas etiquetado
 
