@@ -40,6 +40,9 @@ namespace WMS_API.Controllers
         [HttpPost("CambiarUbiacionRollos")]
         public async Task<ActionResult<Respuesta<string>>> CambiarUbiacionRollos([FromBody] List<MovimientoRolloDto> rollosAMover)
         {
+            var rechazo = await ValidarRollosNoEstenEnDiarioAbierto(rollosAMover);
+            if (rechazo != null) return Ok(rechazo);
+
             var resp = await _AX.RegistrarMovimientoRollosEnDiario(rollosAMover);
             return Ok(resp);
         }
@@ -47,8 +50,55 @@ namespace WMS_API.Controllers
         [HttpPost("AgregarLineasADiarioRollos/{journalId}")]
         public async Task<ActionResult<string>> AgregarLineasADiarioRollos(string journalId, [FromBody] List<MovimientoRolloDto> rollosAMover)
         {
+            var rechazo = await ValidarRollosNoEstenEnDiarioAbierto(rollosAMover);
+            if (rechazo != null) return Ok(rechazo);
+
             var resp = await _AX.AgregarLineasADiarioRollos(journalId, rollosAMover);
             return Ok(resp);
+        }
+
+        /// <summary>
+        /// Evita que un rollo quede en dos diarios de transferencia: rechaza la solicitud si un rollo viene
+        /// repetido en la lista o ya está en un diario abierto. Devuelve el mensaje "E ..." o null si todo está bien.
+        /// </summary>
+        private async Task<string> ValidarRollosNoEstenEnDiarioAbierto(List<MovimientoRolloDto> rollosAMover)
+        {
+            if (rollosAMover == null || rollosAMover.Count == 0) return null;
+
+            var codigos = rollosAMover
+                .Select(r => (r.CodigoBarraRollo ?? string.Empty).Trim())
+                .Where(c => c.Length > 0)
+                .ToList();
+
+            var repetidosEnLista = codigos
+                .GroupBy(c => c, StringComparer.OrdinalIgnoreCase)
+                .Where(g => g.Count() > 1)
+                .Select(g => g.Key)
+                .ToList();
+
+            if (repetidosEnLista.Any())
+            {
+                return $"E Rollos repetidos en la lista: {string.Join(", ", repetidosEnLista)}. No se registró nada.";
+            }
+
+            var enDiarioAbierto = new List<string>();
+            foreach (var codigo in codigos)
+            {
+                var diarios = await _ubiacionRollosRepository.ValidarRolloRepetidoEnInventario(
+                    new ValidarRolloRepetidoRequestDto { NumeroSerie = codigo });
+
+                if (diarios.Any())
+                {
+                    enDiarioAbierto.Add($"Rollo {codigo}: {string.Join(", ", diarios.Select(d => d.NumeroDiario).Distinct())}");
+                }
+            }
+
+            if (enDiarioAbierto.Any())
+            {
+                return "E Estos rollos ya están en un diario abierto. No se registró nada:\n" + string.Join("\n", enDiarioAbierto);
+            }
+
+            return null;
         }
 
         [HttpPost("EliminarLineaDiarioRollos/{journalId}/{lineNum}")]
@@ -108,6 +158,9 @@ namespace WMS_API.Controllers
         [HttpPost("RegistrarCambioUbicacionRollos")]
         public async Task<ActionResult<Respuesta<string>>> RegistrarCambioUbicacionRollos([FromBody] List<MovimientoRolloDto> rollosAMover)
         {
+            var rechazo = await ValidarRollosNoEstenEnDiarioAbierto(rollosAMover);
+            if (rechazo != null) return Ok(rechazo);
+
             var resp = await _AX.RegistrarMovimientoRollosEnDiario(rollosAMover);
             return Ok(resp);
         }
